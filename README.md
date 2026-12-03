@@ -13,20 +13,22 @@ The template has two tag types:
 
 ## Advanced Matching (Setup tags)
 
-Advanced Matching is **on by default** in Automatic Mode: the tag adds `&advanced-matching=true`
-to the pixel URL. The pixel then sends the hashed first and last name typed on the page with each
-Boost capture, together with the email (or phone) they were entered with. Boost fills a blank name
-onto a conversion only when that conversion's own email or phone is the one the name was entered
-with. Names are never used to match, and never stored in the session cookie. It needs Automatic
-Mode, since names are captured from form fields, so a manual-mode tag leaves it off.
+Advanced Matching is **on by default in Automatic Mode**. The pixel decides from the tag's settings, so it's
+the same for a Setup tag and for a script tag pasted into the site. The pixel then sends the hashed first and
+last name typed on the page with each Boost capture, together with the email (or phone) they were entered
+with. Boost fills a blank name onto a conversion only when that conversion's own email or phone is the one the
+name was entered with. Names are never used to match, and never stored in the session cookie. A manual-mode
+tag leaves it off, since names are captured from form fields.
 
-- **Opting out:** ticking **Don't collect first and last name** leaves Advanced Matching off and
-  adds `first_name,last_name` to `excluded-attributes`. The pixel also reads names for Realtime
-  events that opt in to advanced matching, so the exclusion stops it reading names from the page
-  at all.
-- **Existing tags:** the opt-out replaced an opt-in checkbox. A tag saved before has no value for
-  the opt-out, so Advanced Matching comes on once someone accepts the template update and the
-  client publishes the container. Nothing changes on the site before that publish.
+- **Opting out:** ticking **Don't collect first and last name** adds `first_name,last_name` to
+  `excluded-attributes`, which turns Advanced Matching off. The pixel also reads names for Realtime events
+  that opt in to advanced matching, so the exclusion stops it reading names from the page at all. Excluding
+  anything else doesn't affect Advanced Matching.
+- **Existing tags:** Advanced Matching comes on for every automatic-mode tag once the pixel update is
+  live, with or without this template update. To keep a client off, accept this update in their container,
+  tick the box and have the client publish before then.
+- **The URL flag:** the tag still adds `&advanced-matching=true` in Automatic Mode, which changes nothing
+  now that the pixel defaults to on. A script tag can turn it off with `&advanced-matching=false`.
 - **Future fields** (postal code, address) get their own opt-out box when the pixel collects them.
 
 ## Generate Meta IDs (Setup tags)
