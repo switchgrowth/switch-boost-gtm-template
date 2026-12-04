@@ -13,12 +13,23 @@ The template has two tag types:
 
 ## Advanced Matching (Setup tags)
 
-Ticking **Advanced Matching** adds `&advanced-matching=true` to the pixel URL. The pixel then
-sends the hashed first and last name typed on the page with each Boost capture, together with the
-email (or phone) they were entered with. Boost fills a blank name onto a conversion only when that
-conversion's own email or phone is the one the name was entered with. Names are never used to
-match, and never stored in the session cookie. It needs Automatic Mode, since names are captured
-from form fields. Unticked (the default), the tag loads the pixel exactly as before.
+Advanced Matching is **on by default in Automatic Mode**. The pixel decides from the tag's settings, so it's
+the same for a Setup tag and for a script tag pasted into the site. The pixel then sends the hashed first and
+last name typed on the page with each Boost capture, together with the email (or phone) they were entered
+with. Boost fills a blank name onto a conversion only when that conversion's own email or phone is the one the
+name was entered with. Names are never used to match, and never stored in the session cookie. A manual-mode
+tag leaves it off, since names are captured from form fields.
+
+- **Opting out:** ticking **Don't collect first and last name** adds `first_name,last_name` to
+  `excluded-attributes`, which turns Advanced Matching off. The pixel also reads names for Realtime events
+  that opt in to advanced matching, so the exclusion stops it reading names from the page at all. Excluding
+  anything else doesn't affect Advanced Matching.
+- **Existing tags:** Advanced Matching comes on for every automatic-mode tag once the pixel update is
+  live, with or without this template update. To keep a client off, accept this update in their container,
+  tick the box and have the client publish before then.
+- **The URL flag:** the tag still adds `&advanced-matching=true` in Automatic Mode, which changes nothing
+  now that the pixel defaults to on. A script tag can turn it off with `&advanced-matching=false`.
+- **Future fields** (postal code, address) get their own opt-out box when the pixel collects them.
 
 ## Generate Meta IDs (Setup tags)
 
