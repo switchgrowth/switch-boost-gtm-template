@@ -39,11 +39,53 @@ Boost captures carry them from the first event. The Meta pixel adopts the cookie
 send the same IDs. Use it only on sites that also run the Meta pixel.
 
 - **Consent:** the option is added only when `ad_storage` is granted as the tag first fires on the
-  page. Consent granted later on the same page takes effect on the next page load.
+  page. Consent granted later on the same page takes effect on the next page load, unless
+  **Wait for ad consent before loading** is ticked: then the pixel loads as consent is granted and
+  carries the option.
 - **Two Setup tags on one page:** only the first to fire loads the pixel, so its settings win for
   this option and Advanced Matching alike.
 - **Custom Pixel URL:** the pixel.js it serves must be recent enough to know the option; older
   copies ignore it and write nothing.
+
+## Waiting for consent (Setup tags)
+
+Use **Wait for ad consent before loading** on any site whose consent banner asks before it allows
+advertising tags.
+
+A container's **Additional Consent Checks** decide only whether a tag fires on its trigger. GTM does
+not fire the tag again when the visitor accepts later on the same page. A Setup tag gated that way
+never loads on the page view where the visitor accepts, which is often the landing page of an ad
+click. On that page:
+
+- Boost captures nothing.
+- `sg-transaction-id` is never set, so a Meta or Google tag that uses it as its event ID sends
+  without one.
+- A Switch Realtime Event tag has no loaded pixel to hand its event to. Older copies of that
+  template drop the event; current ones load the pixel themselves and send late, with an ID the
+  other tags never had, so the ad platform can count the conversion twice.
+
+With the box ticked, the Setup tag does the waiting itself. It loads the pixel once `ad_storage` and
+`ad_user_data` are both granted, at page load or the moment the visitor accepts.
+
+GTM treats a consent type that has not been set yet as granted, here and in Additional Consent
+Checks alike. The site's consent tool must set its default before the Setup tag fires, which
+consent tools do on the Consent Initialization trigger. A Setup tag on that same trigger can run
+first and load early, so use All Pages or Initialization.
+
+To switch a client over:
+
+1. Accept the Switch Boost template update in their container.
+2. On the Setup tag, tick **Wait for ad consent before loading**.
+3. On the same tag, under Advanced Settings → Consent Settings, remove `ad_storage` and
+   `ad_user_data` from Additional Consent Checks. While they are there, GTM blocks the tag before
+   the template runs and nothing waits.
+4. Leave the trigger as it is (All Pages or Initialization).
+5. Preview with `?sg_debug=1` on a fresh visit. The browser console shows `[consent] waiting for
+   ad_storage, ad_user_data`, then `[consent] granted, loading Boost` after Accept. Preview then
+   lists the `sg_pixel_loaded` event.
+
+If a client must keep Additional Consent Checks, add their consent tool's "consent updated" event
+as a second trigger on the Setup tag instead (for OneTrust, `OneTrustGroupsUpdated`).
 
 ## Setting up Send known email and phone for a client
 
@@ -91,7 +133,9 @@ Per client:
 - **No Boost on the page:** the send tag reports failed in Preview. It needs a Setup tag on the
   page, or pixel.js installed directly on the site, and never loads the pixel itself.
 - **Consent:** if the client's consent setup blocks tags until the visitor accepts, neither Boost
-  tag fires for visitors who decline, the same as ECL.
+  tag fires for visitors who decline, the same as ECL. For visitors who accept, see
+  [Waiting for consent](#waiting-for-consent-setup-tags): without it the Setup tag stays off for
+  the page they accept on, and the send tag fails there.
 - **Very fast submits:** a submit before the pixel has loaded logs "pre-load queue". If the page
   navigates away immediately, that capture is lost.
 - **Empty variable:** if the email variable is empty at the submit event, the tag sends nothing and

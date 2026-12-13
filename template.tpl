@@ -116,6 +116,14 @@ ___TEMPLATE_PARAMETERS___
         "defaultValue": false
       },
       {
+        "type": "CHECKBOX",
+        "name": "waitForConsent",
+        "checkboxText": "Wait for ad consent before loading",
+        "simpleValueType": true,
+        "help": "Boost loads only once ad_storage and ad_user_data consent are granted, including when the visitor accepts after the page has loaded. Use this in place of Additional Consent Checks on this tag. Those checks skip the tag for the rest of the page when consent comes late, so the page a visitor accepts on gets no Boost, and Realtime events sent from it are lost.",
+        "defaultValue": false
+      },
+      {
         "type": "TEXT",
         "name": "sessionLimit",
         "displayName": "Session Size Limit",
@@ -211,6 +219,7 @@ const getUrl = require('getUrl');
 const templateStorage = require('templateStorage');
 const callInWindow = require('callInWindow');
 const isConsentGranted = require('isConsentGranted');
+const addConsentListener = require('addConsentListener');
 
 const pixelId = data.pixelCode;
 const pixelUrl = data.pixelUrl;
@@ -229,6 +238,10 @@ const cacheKey = "switch-" + pixelId;
 // templateStorage is per-template and lives for the page, which is exactly the
 // scope of "have we already installed the stub here?".
 const STUB_INSTALLED = 'sgStubInstalled';
+const waitForConsent = data.waitForConsent === true;
+// What Wait for consent waits for. A type the site never sets counts as granted.
+const CONSENT_TYPES = ['ad_storage', 'ad_user_data'];
+const CONSENT_LISTENING = 'sgConsentListening';
 
 // sg_debug=1 in the page URL turns on the queue-lifecycle logs below.
 // Mirrors the gating in pixel/src/debug.ts so one URL flag controls both
@@ -436,15 +449,53 @@ function sendKnownCapture() {
   data.gtmOnSuccess();
 }
 
+function consentGranted() {
+  return CONSENT_TYPES.every(function (type) { return isConsentGranted(type); });
+}
+
+function setup(onSuccess, onFail) {
+  // Install the queue stub before kicking off pixel.js download.
+  installSwitchStub();
+  embedScripts(onSuccess, onFail);
+}
+
+// A container's Additional Consent Checks only decide whether a tag fires on its
+// trigger. GTM never fires the tag again when consent arrives later on the same
+// page, so a Setup tag gated that way stays off for the page view on which the
+// visitor accepts: no pixel, no sg-transaction-id for other tags to share, and
+// nothing to receive a Realtime event. Waiting here loads Boost the moment
+// consent is granted instead.
+function setupWhenConsentGranted() {
+  // "Once per event" re-enters the tag on every event while it waits; one set
+  // of listeners is enough.
+  if (templateStorage.getItem(CONSENT_LISTENING)) return;
+  templateStorage.setItem(CONSENT_LISTENING, true);
+
+  let started = false;
+  CONSENT_TYPES.forEach(function (type) {
+    addConsentListener(type, function () {
+      if (started || !consentGranted()) return;
+      started = true;
+      dlog("[consent] granted, loading Boost");
+      setup(
+        () => { log("Switch Boost embedded"); },
+        () => { log("Switch Boost unable to initialize"); }
+      );
+    });
+  });
+  dlog("[consent] waiting for " + CONSENT_TYPES.join(", "));
+}
+
 // Tags saved before Tag Type existed have no value for it, so anything other
 // than knownCapture is a Setup tag and behaves exactly as before.
 if (data.tagType === 'knownCapture') {
   sendKnownCapture();
+} else if (waitForConsent && !consentGranted()) {
+  setupWhenConsentGranted();
+  // Waiting is the tag working, not failing: sequenced tags must not be held up.
+  data.gtmOnSuccess();
 } else {
-  // Install the queue stub before kicking off pixel.js download.
-  installSwitchStub();
-
-  embedScripts(
+  setup(
     () => {
       log("Switch Boost embedded");
       data.gtmOnSuccess();
@@ -768,6 +819,37 @@ ___WEB_PERMISSIONS___
                     "boolean": false
                   }
                 ]
+              },
+              {
+                "type": 3,
+                "mapKey": [
+                  {
+                    "type": 1,
+                    "string": "consentType"
+                  },
+                  {
+                    "type": 1,
+                    "string": "read"
+                  },
+                  {
+                    "type": 1,
+                    "string": "write"
+                  }
+                ],
+                "mapValue": [
+                  {
+                    "type": 1,
+                    "string": "ad_user_data"
+                  },
+                  {
+                    "type": 8,
+                    "boolean": true
+                  },
+                  {
+                    "type": 8,
+                    "boolean": false
+                  }
+                ]
               }
             ]
           }
@@ -1009,6 +1091,100 @@ scenarios:
 
     assertThat(capturedUrl.indexOf('generate-meta-ids')).isEqualTo(-1);
     assertApi('gtmOnSuccess').wasCalled();
+- name: Wait for consent holds Boost back until the visitor accepts on the same page
+  code: |-
+    // GTM never fires a consent-blocked tag again when consent arrives later, so the
+    // template has to do the waiting itself.
+    adStorageGranted = false;
+    adUserDataGranted = false;
+    let urls = [];
+    let stubInstalls = 0;
+    mock('injectScript', (url, onSuccess) => { urls.push(url); onSuccess(); });
+    mock('setInWindow', (name) => { if (name === 'Switch') stubInstalls++; return true; });
+
+    runCode({ pixelCode: "abc123", automaticMode: true, waitForConsent: true, sessionLimit: 4048 });
+
+    assertThat(urls.length).isEqualTo(0);
+    assertThat(stubInstalls).isEqualTo(0);
+    assertApi('gtmOnSuccess').wasCalled();
+    assertApi('gtmOnFailure').wasNotCalled();
+
+    adStorageGranted = true;
+    adUserDataGranted = true;
+    consentListeners.forEach((entry) => entry[1](entry[0], true));
+
+    assertThat(urls.length).isEqualTo(1);
+    assertThat(stubInstalls).isEqualTo(1);
+- name: Wait for consent needs every consent type before it loads
+  code: |-
+    adStorageGranted = false;
+    adUserDataGranted = false;
+    let injectCount = 0;
+    mock('injectScript', (url, onSuccess) => { injectCount++; onSuccess(); });
+
+    runCode({ pixelCode: "abc123", automaticMode: true, waitForConsent: true, sessionLimit: 4048 });
+
+    adStorageGranted = true;
+    consentListeners.filter((entry) => entry[0] === 'ad_storage').forEach((entry) => entry[1](entry[0], true));
+    assertThat(injectCount).isEqualTo(0);
+
+    adUserDataGranted = true;
+    consentListeners.filter((entry) => entry[0] === 'ad_user_data').forEach((entry) => entry[1](entry[0], true));
+    assertThat(injectCount).isEqualTo(1);
+- name: Wait for consent loads at once when consent is already granted
+  code: |-
+    let injectCount = 0;
+    mock('injectScript', (url, onSuccess) => { injectCount++; onSuccess(); });
+
+    runCode({ pixelCode: "abc123", automaticMode: true, waitForConsent: true, sessionLimit: 4048 });
+
+    assertThat(injectCount).isEqualTo(1);
+    assertThat(consentListeners.length).isEqualTo(0);
+    assertApi('gtmOnSuccess').wasCalled();
+- name: Wait for consent listens once however often the tag fires, and loads once
+  code: |-
+    // "Once per event" re-enters the tag on every dataLayer event while it waits.
+    adStorageGranted = false;
+    let injectCount = 0;
+    mock('injectScript', (url, onSuccess) => { injectCount++; onSuccess(); });
+    const data = { pixelCode: "abc123", automaticMode: true, waitForConsent: true, sessionLimit: 4048 };
+
+    runCode(data);
+    runCode(data);
+    runCode(data);
+
+    assertThat(consentListeners.length).isEqualTo(2);
+
+    adStorageGranted = true;
+    consentListeners.forEach((entry) => entry[1](entry[0], true));
+
+    assertThat(injectCount).isEqualTo(1);
+- name: Wait for consent carries Generate Meta IDs once consent arrives
+  code: |-
+    adStorageGranted = false;
+    let capturedUrl = null;
+    mock('injectScript', (url, onSuccess) => { capturedUrl = url; onSuccess(); });
+
+    runCode({ pixelCode: "abc123", automaticMode: true, waitForConsent: true, generateMetaIds: true, sessionLimit: 4048 });
+
+    adStorageGranted = true;
+    consentListeners.forEach((entry) => entry[1](entry[0], true));
+
+    assertThat(capturedUrl).contains('&generate-meta-ids=true');
+- name: A tag without Wait for consent loads whatever the consent state
+  code: |-
+    // Every tag saved before the option existed has no value for it. Those tags are
+    // gated by the container, if at all, and must keep loading as they always have.
+    adStorageGranted = false;
+    adUserDataGranted = false;
+    let injectCount = 0;
+    mock('injectScript', (url, onSuccess) => { injectCount++; onSuccess(); });
+
+    runCode({ pixelCode: "abc123", automaticMode: true, sessionLimit: 4048 });
+    runCode({ pixelCode: "abc123", automaticMode: true, waitForConsent: false, sessionLimit: 4048 });
+
+    assertThat(injectCount).isEqualTo(2);
+    assertThat(consentListeners.length).isEqualTo(0);
 - name: Custom pixelUrl overrides default domain
   code: |-
     let capturedUrl = null;
@@ -1381,7 +1557,15 @@ setup: |
   let adStorageGranted = true;
 
   mock('getUrl', () => '');
-  mock('isConsentGranted', (type) => type === 'ad_storage' ? adStorageGranted : true);
+  let adUserDataGranted = true;
+  mock('isConsentGranted', (type) => {
+    if (type === 'ad_storage') return adStorageGranted;
+    if (type === 'ad_user_data') return adUserDataGranted;
+    return true;
+  });
+  // Scenarios play a consent change by calling these. Each entry is [type, listener].
+  const consentListeners = [];
+  mock('addConsentListener', (type, listener) => { consentListeners.push([type, listener]); });
   mock('copyFromWindow', () => undefined);
   mock('setInWindow', () => true);
   mock('createQueue', () => function () {});
