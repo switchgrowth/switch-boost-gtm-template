@@ -1224,11 +1224,11 @@ scenarios:
     adStorageGranted = false;
     let injectCount = 0;
     mock('injectScript', (url, onSuccess) => { injectCount++; onSuccess(); });
-    const data = { pixelCode: "abc123", automaticMode: true, waitForConsent: true, sessionLimit: 4048 };
+    const waitingData = { pixelCode: "abc123", automaticMode: true, waitForConsent: true, sessionLimit: 4048 };
 
-    runCode(data);
-    runCode(data);
-    runCode(data);
+    runCode(waitingData);
+    runCode(waitingData);
+    runCode(waitingData);
 
     assertThat(consentListeners.length).isEqualTo(2);
 
