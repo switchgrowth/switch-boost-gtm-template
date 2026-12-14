@@ -17,6 +17,8 @@ documentation: "https://docs.switchgrowth.com/boost"
 versions:
   # Latest version first, other notes are not used and
   # are for reference only.
+  - sha: e3155eb4fa46b78ac8e36a6fdc52968a09f34e32
+    changeNotes: Publish sg-transaction-id when the Setup tag first fires
   - sha: 2ed24540d8a2e0970bc5020c007cf8eec7fafa46
     changeNotes: Add a Wait for ad consent option to Setup tags
   - sha: 94be4d9c1bc358adcacced5e5940e362449a0923
