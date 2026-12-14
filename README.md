@@ -11,6 +11,25 @@ The template has two tag types:
   uses. The pixel hashes them the same way automatic mode does, so they match the same records.
   Use it when automatic mode isn't matching enough sessions back to the client's records.
 
+## The shared event ID (Setup tags)
+
+`sg-transaction-id` is the number a client's Meta or Google tag sends as its event ID, so the ad
+platform can pair that browser event with the event Switch sends. Clients read it with a Data
+Layer Variable named `sg-transaction-id`.
+
+The Setup tag puts the ID in `dataLayer` the first time it fires on a page, before `pixel.js` has
+loaded. The pixel then sends that same ID with its events. Other tags can use the ID from the
+next GTM event onward, however slow or blocked the script is.
+
+- **One ID per page.** The tag keeps an ID that is already on the page, from another container's
+  Setup tag or a pixel loaded outside GTM, and never makes a second one.
+- **The same event as Setup.** A tag firing on the very event the Setup tag fires on reads the
+  variable before the ID lands. Give Setup the earliest trigger (Initialization or All Pages).
+- **Before consent.** A Setup tag that is waiting for consent publishes the ID right away. It is
+  a random number for one page view: it is not stored in a cookie or anywhere else, and nothing
+  is sent to Switch until the pixel loads. A Setup tag blocked by Additional Consent Checks does
+  not run, so it publishes nothing.
+
 ## Advanced Matching (Setup tags)
 
 Advanced Matching is **on by default in Automatic Mode**. The pixel decides from the tag's settings, so it's
@@ -65,7 +84,9 @@ click. On that page:
   other tags never had, so the ad platform can count the conversion twice.
 
 With the box ticked, the Setup tag does the waiting itself. It loads the pixel once `ad_storage` and
-`ad_user_data` are both granted, at page load or the moment the visitor accepts.
+`ad_user_data` are both granted, at page load or the moment the visitor accepts. It publishes
+`sg-transaction-id` as soon as it fires (see
+[The shared event ID](#the-shared-event-id-setup-tags)).
 
 GTM treats a consent type that has not been set yet as granted, here and in Additional Consent
 Checks alike. The site's consent tool must set its default before the Setup tag fires, which

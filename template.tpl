@@ -215,6 +215,8 @@ const log = require('logToConsole');
 const setInWindow = require('setInWindow');
 const copyFromWindow = require('copyFromWindow');
 const createQueue = require('createQueue');
+const copyFromDataLayer = require('copyFromDataLayer');
+const generateRandom = require('generateRandom');
 const getUrl = require('getUrl');
 const templateStorage = require('templateStorage');
 const callInWindow = require('callInWindow');
@@ -242,6 +244,10 @@ const waitForConsent = data.waitForConsent === true;
 // What Wait for consent waits for. A type the site never sets counts as granted.
 const CONSENT_TYPES = ['ad_storage', 'ad_user_data'];
 const CONSENT_LISTENING = 'sgConsentListening';
+// The dataLayer key pixel.js keeps its event ID under: RANDOM_NUMBER_NAME in
+// pixel/src/switch.ts. The two must stay the same.
+const TRANSACTION_ID = 'sg-transaction-id';
+const TRANSACTION_ID_PUBLISHED = 'sgTransactionIdPublished';
 
 // sg_debug=1 in the page URL turns on the queue-lifecycle logs below.
 // Mirrors the gating in pixel/src/debug.ts so one URL flag controls both
@@ -453,6 +459,24 @@ function consentGranted() {
   return CONSENT_TYPES.every(function (type) { return isConsentGranted(type); });
 }
 
+// Other vendors' tags send sg-transaction-id as their event ID on the client's own
+// trigger, whether or not pixel.js has loaded by then. So the ID is made here, when
+// Setup first fires, and pixel.js adopts the first one it finds in dataLayer. A second
+// ID would be the one GTM variables read and not the one the pixel sends, so none is
+// made when this template made one already, when a loaded pixel has fixed its own, or
+// when one is on the page from another container or a pixel loaded outside GTM.
+function publishTransactionId() {
+  if (templateStorage.getItem(TRANSACTION_ID_PUBLISHED)) return;
+  templateStorage.setItem(TRANSACTION_ID_PUBLISHED, true);
+
+  if (copyFromWindow('__sgReady') === true || copyFromDataLayer(TRANSACTION_ID)) return;
+
+  const transaction = {};
+  transaction[TRANSACTION_ID] = generateRandom(1, 9007199254740990);
+  createQueue('dataLayer')(transaction);
+  dlog("[transaction] published " + TRANSACTION_ID);
+}
+
 function setup(onSuccess, onFail) {
   // Install the queue stub before kicking off pixel.js download.
   installSwitchStub();
@@ -490,21 +514,25 @@ function setupWhenConsentGranted() {
 // than knownCapture is a Setup tag and behaves exactly as before.
 if (data.tagType === 'knownCapture') {
   sendKnownCapture();
-} else if (waitForConsent && !consentGranted()) {
-  setupWhenConsentGranted();
-  // Waiting is the tag working, not failing: sequenced tags must not be held up.
-  data.gtmOnSuccess();
 } else {
-  setup(
-    () => {
-      log("Switch Boost embedded");
-      data.gtmOnSuccess();
-    },
-    () => {
-      log("Switch Boost unable to initialize");
-      data.gtmOnFailure();
-    }
-  );
+  publishTransactionId();
+
+  if (waitForConsent && !consentGranted()) {
+    setupWhenConsentGranted();
+    // Waiting is the tag working, not failing: sequenced tags must not be held up.
+    data.gtmOnSuccess();
+  } else {
+    setup(
+      () => {
+        log("Switch Boost embedded");
+        data.gtmOnSuccess();
+      },
+      () => {
+        log("Switch Boost unable to initialize");
+        data.gtmOnFailure();
+      }
+    );
+  }
 }
 
 
@@ -725,6 +753,45 @@ ___WEB_PERMISSIONS___
                     "boolean": true
                   }
                 ]
+              },
+              {
+                "type": 3,
+                "mapKey": [
+                  {
+                    "type": 1,
+                    "string": "key"
+                  },
+                  {
+                    "type": 1,
+                    "string": "read"
+                  },
+                  {
+                    "type": 1,
+                    "string": "write"
+                  },
+                  {
+                    "type": 1,
+                    "string": "execute"
+                  }
+                ],
+                "mapValue": [
+                  {
+                    "type": 1,
+                    "string": "dataLayer"
+                  },
+                  {
+                    "type": 8,
+                    "boolean": true
+                  },
+                  {
+                    "type": 8,
+                    "boolean": true
+                  },
+                  {
+                    "type": 8,
+                    "boolean": false
+                  }
+                ]
               }
             ]
           }
@@ -860,6 +927,39 @@ ___WEB_PERMISSIONS___
       "isEditedByUser": true
     },
     "isRequired": true
+  },
+  {
+    "instance": {
+      "key": {
+        "publicId": "read_data_layer",
+        "versionId": "1"
+      },
+      "param": [
+        {
+          "key": "allowedKeys",
+          "value": {
+            "type": 1,
+            "string": "specific"
+          }
+        },
+        {
+          "key": "keyPatterns",
+          "value": {
+            "type": 2,
+            "listItem": [
+              {
+                "type": 1,
+                "string": "sg-transaction-id"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "clientAnnotations": {
+      "isEditedByUser": true
+    },
+    "isRequired": true
   }
 ]
 
@@ -888,7 +988,7 @@ scenarios:
     });
     // Model createQueue's idempotency: every call returns a push function tied
     // to the same underlying array. In production this is window.__sgQueue.
-    mock('createQueue', () => function (entry) { sgQueue.push(entry); });
+    mock('createQueue', (name) => function (entry) { if (name === '__sgQueue') sgQueue.push(entry); });
     mock('injectScript', (url, onSuccess) => onSuccess());
 
     // First Boost run installs the stub.
@@ -1314,7 +1414,7 @@ scenarios:
     let installedStub;
     const pushed = [];
     mock('setInWindow', (name, value) => { installedStub = value; return true; });
-    mock('createQueue', () => function (entry) { pushed.push(entry); });
+    mock('createQueue', (name) => function (entry) { if (name === '__sgQueue') pushed.push(entry); });
 
     runCode(mockData);
 
@@ -1332,7 +1432,7 @@ scenarios:
     let installedStub;
     const pushed = [];
     mock('setInWindow', (name, value) => { installedStub = value; return true; });
-    mock('createQueue', () => function (entry) { pushed.push(entry); });
+    mock('createQueue', (name) => function (entry) { if (name === '__sgQueue') pushed.push(entry); });
 
     runCode(mockData);
 
@@ -1414,6 +1514,60 @@ scenarios:
 
     assertThat(injectCount).isEqualTo(2);
     assertApi('gtmOnSuccess').wasCalled();
+- name: Setup publishes the event ID before the pixel has loaded
+  code: |-
+    // Other vendors' tags read sg-transaction-id as their event ID on the client's own
+    // trigger, whether or not pixel.js has arrived. The pixel adopts an ID it finds.
+    mock('injectScript', () => {});
+
+    runCode(mockData);
+
+    assertThat(dataLayerPushes.length).isEqualTo(1);
+    assertThat(dataLayerPushes[0]['sg-transaction-id']).isGreaterThan(0);
+- name: Setup publishes the event ID while it waits for consent
+  code: |-
+    adStorageGranted = false;
+    mock('injectScript', () => {});
+
+    runCode({ pixelCode: "abc123", automaticMode: true, waitForConsent: true, sessionLimit: 4048 });
+
+    assertThat(dataLayerPushes.length).isEqualTo(1);
+
+    adStorageGranted = true;
+    consentListeners.forEach((entry) => entry[1](entry[0], true));
+
+    assertThat(dataLayerPushes.length).isEqualTo(1);
+- name: Setup publishes one event ID however often the tag fires
+  code: |-
+    // A second ID would be the one GTM variables read, and not the one the pixel sends.
+    runCode(mockData);
+    runCode(mockData);
+    runCode(mockData);
+
+    assertThat(dataLayerPushes.length).isEqualTo(1);
+- name: Setup keeps an event ID that is already on the page
+  code: |-
+    // Another container's Setup tag, or a pixel loaded outside GTM, got there first.
+    mock('copyFromDataLayer', (key) => key === 'sg-transaction-id' ? 4242 : undefined);
+
+    runCode(mockData);
+
+    assertThat(dataLayerPushes.length).isEqualTo(0);
+- name: Setup publishes no event ID once the pixel has loaded
+  code: |-
+    // A loaded pixel has fixed its own ID, and that push may not have reached GTM yet.
+    mock('copyFromWindow', (key) => key === '__sgReady' ? true : undefined);
+
+    runCode(mockData);
+
+    assertThat(dataLayerPushes.length).isEqualTo(0);
+- name: Send known email and phone publishes no event ID
+  code: |-
+    mock('copyFromWindow', (key) => key === '__sgQueue' ? [] : undefined);
+
+    runCode({ tagType: 'knownCapture', email: 'visitor@example.com' });
+
+    assertThat(dataLayerPushes.length).isEqualTo(0);
 - name: A tag saved before Tag Type existed still runs Setup
   code: |-
     // mockData has no tagType, like every Boost tag already in a container.
@@ -1567,8 +1721,13 @@ setup: |
   const consentListeners = [];
   mock('addConsentListener', (type, listener) => { consentListeners.push([type, listener]); });
   mock('copyFromWindow', () => undefined);
+  mock('copyFromDataLayer', () => undefined);
   mock('setInWindow', () => true);
-  mock('createQueue', () => function () {});
+  // Everything the tag pushes to the page's dataLayer, for scenarios about the event ID.
+  const dataLayerPushes = [];
+  mock('createQueue', (name) => function (entry) {
+    if (name === 'dataLayer') dataLayerPushes.push(entry);
+  });
   mock('injectScript', (url, onSuccess) => { onSuccess(); });
   mock('logToConsole', () => {});
 
