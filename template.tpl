@@ -215,7 +215,7 @@ const log = require('logToConsole');
 const setInWindow = require('setInWindow');
 const copyFromWindow = require('copyFromWindow');
 const createQueue = require('createQueue');
-const copyFromDataLayer = require('copyFromDataLayer');
+const getType = require('getType');
 const generateRandom = require('generateRandom');
 const getUrl = require('getUrl');
 const templateStorage = require('templateStorage');
@@ -469,12 +469,22 @@ function publishTransactionId() {
   if (templateStorage.getItem(TRANSACTION_ID_PUBLISHED)) return;
   templateStorage.setItem(TRANSACTION_ID_PUBLISHED, true);
 
-  if (copyFromWindow('__sgReady') === true || copyFromDataLayer(TRANSACTION_ID)) return;
+  if (copyFromWindow('__sgReady') === true || transactionIdOnPage()) return;
 
   const transaction = {};
   transaction[TRANSACTION_ID] = generateRandom(1, 9007199254740990);
   createQueue('dataLayer')(transaction);
   dlog("[transaction] published " + TRANSACTION_ID);
+}
+
+// Scans window.dataLayer, not copyFromDataLayer: read_data_layer only accepts keys that are
+// JS identifiers, and GTM rejects the whole template over the hyphens in sg-transaction-id.
+function transactionIdOnPage() {
+  const dataLayer = copyFromWindow('dataLayer');
+  if (getType(dataLayer) !== 'array') return false;
+  return dataLayer.some(function (entry) {
+    return getType(entry) === 'object' && !!entry[TRANSACTION_ID];
+  });
 }
 
 function setup(onSuccess, onFail) {
@@ -917,39 +927,6 @@ ___WEB_PERMISSIONS___
                     "boolean": false
                   }
                 ]
-              }
-            ]
-          }
-        }
-      ]
-    },
-    "clientAnnotations": {
-      "isEditedByUser": true
-    },
-    "isRequired": true
-  },
-  {
-    "instance": {
-      "key": {
-        "publicId": "read_data_layer",
-        "versionId": "1"
-      },
-      "param": [
-        {
-          "key": "allowedKeys",
-          "value": {
-            "type": 1,
-            "string": "specific"
-          }
-        },
-        {
-          "key": "keyPatterns",
-          "value": {
-            "type": 2,
-            "listItem": [
-              {
-                "type": 1,
-                "string": "sg-transaction-id"
               }
             ]
           }
@@ -1548,7 +1525,9 @@ scenarios:
 - name: Setup keeps an event ID that is already on the page
   code: |-
     // Another container's Setup tag, or a pixel loaded outside GTM, got there first.
-    mock('copyFromDataLayer', (key) => key === 'sg-transaction-id' ? 4242 : undefined);
+    mock('copyFromWindow', (key) => key === 'dataLayer'
+      ? [{ event: 'gtm.js' }, { 'sg-transaction-id': 4242 }]
+      : undefined);
 
     runCode(mockData);
 
@@ -1721,7 +1700,6 @@ setup: |
   const consentListeners = [];
   mock('addConsentListener', (type, listener) => { consentListeners.push([type, listener]); });
   mock('copyFromWindow', () => undefined);
-  mock('copyFromDataLayer', () => undefined);
   mock('setInWindow', () => true);
   // Everything the tag pushes to the page's dataLayer, for scenarios about the event ID.
   const dataLayerPushes = [];
