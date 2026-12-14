@@ -17,6 +17,8 @@ documentation: "https://docs.switchgrowth.com/boost"
 versions:
   # Latest version first, other notes are not used and
   # are for reference only.
+  - sha: 30f46993c3792ffcb0252fdf17338f59150c518e
+    changeNotes: Fix the permissions error on the event ID published by Setup
   - sha: e3155eb4fa46b78ac8e36a6fdc52968a09f34e32
     changeNotes: Publish sg-transaction-id when the Setup tag first fires
   - sha: 2ed24540d8a2e0970bc5020c007cf8eec7fafa46
