@@ -315,6 +315,7 @@ function installSwitchStub() {
 
   const stub = {};
   const methods = [
+    "applySetupSettings",
     "sendEvent",
     "sendTemplateEvent",
     "sendManualCapture",
@@ -340,16 +341,25 @@ function installSwitchStub() {
   dlog("[queue] stub installed (" + methods.length + " methods)");
 }
 
-function localSuccess(script) {
-  log("Loaded:", script);
-}
-
 function localFail(script) {
   log("Failed:", script);
 }
 
-function embedScripts(onSuccess, onFail) {
-  const scriptsToEmbed = [];
+// GTM loads one pixel.js per cacheKey, and the Switch Realtime and Secure Session Data templates
+// load theirs under the same key when Boost isn't on the page yet. This tag's URL, the only place
+// the client's settings travel, then never loads, and the pixel runs on its defaults: no
+// exclusions, Advanced Matching off. injectScript still calls back once pixel.js has loaded,
+// whichever tag loaded it, so the settings are handed over here. pixel.js applies them
+// (Switch.applySetupSettings): a setting stated here replaces its current one, and exclusions only
+// add up. When this tag loaded pixel.js itself, the pixel already has them and nothing changes.
+function handSettingsToPixel(script, settings) {
+  log("Loaded:", script);
+  callInWindow('Switch.applySetupSettings', settings);
+  dlog("[settings] handed to the pixel: " + settings);
+}
+
+// The client's settings as pixel.js reads them from its URL.
+function pixelSettings() {
   let options = "";
 
   if (excludedIds.length > 0) {
@@ -386,14 +396,21 @@ function embedScripts(onSuccess, onFail) {
   // pixel.js floors the value to 500 minimum on the receiving side
   options += "&session-byte-limit=" + sessionLimit;
 
+  return 'id=' + encodeUriComponent(pixelId) + options;
+}
+
+function embedScripts(onSuccess, onFail) {
+  const scriptsToEmbed = [];
+  const settings = pixelSettings();
+
   const urlForPixel = pixelUrl ? pixelUrl : 'api.s10h.io';
-  scriptsToEmbed.push('https://' + urlForPixel + '/pixel.js?id=' + encodeUriComponent(pixelId) + options);
+  scriptsToEmbed.push('https://' + urlForPixel + '/pixel.js?' + settings);
   log("Scripts to embed:", scriptsToEmbed);
 
   while(scriptsToEmbed.length) {
     let script = scriptsToEmbed.pop();
     injectScript(script,
-                 function() { localSuccess(script); },
+                 function() { handSettingsToPixel(script, settings); },
                  function() { localFail(script); },
                  cacheKey
                 );
@@ -749,6 +766,45 @@ ___WEB_PERMISSIONS___
                   {
                     "type": 1,
                     "string": "Switch.sendKnownCapture"
+                  },
+                  {
+                    "type": 8,
+                    "boolean": false
+                  },
+                  {
+                    "type": 8,
+                    "boolean": false
+                  },
+                  {
+                    "type": 8,
+                    "boolean": true
+                  }
+                ]
+              },
+              {
+                "type": 3,
+                "mapKey": [
+                  {
+                    "type": 1,
+                    "string": "key"
+                  },
+                  {
+                    "type": 1,
+                    "string": "read"
+                  },
+                  {
+                    "type": 1,
+                    "string": "write"
+                  },
+                  {
+                    "type": 1,
+                    "string": "execute"
+                  }
+                ],
+                "mapValue": [
+                  {
+                    "type": 1,
+                    "string": "Switch.applySetupSettings"
                   },
                   {
                     "type": 8,
@@ -1556,7 +1612,9 @@ scenarios:
     runCode(mockData);
 
     assertThat(injected).isTrue();
-    assertThat(windowCalls.length).isEqualTo(0);
+    // Its only call into the page is handing its settings to the pixel, not a known capture.
+    assertThat(windowCalls.length).isEqualTo(1);
+    assertThat(windowCalls[0][0]).isEqualTo('Switch.applySetupSettings');
     assertApi('gtmOnSuccess').wasCalled();
 - name: Known capture sends the email, phone and country to the pixel
   code: |-
@@ -1676,6 +1734,63 @@ scenarios:
 
     const dispatched = logged.filter((m) => m.indexOf('dispatched to') !== -1);
     assertThat(dispatched.length).isEqualTo(0);
+- name: Setup hands its settings to the pixel once pixel.js has loaded
+  code: |-
+    // A Realtime or Secure Session Data tag can load pixel.js first under the same cacheKey, so
+    // this tag's URL never loads. GTM still calls back once pixel.js is on the page, and the
+    // settings go over then, in the same form as the URL.
+    let injectedUrl = null;
+    mock('injectScript', (url, onSuccess) => { injectedUrl = url; onSuccess(); });
+
+    runCode({
+      pixelCode: 'abc123',
+      automaticMode: true,
+      advancedMatchingOptOutNames: true,
+      excludedAttributes: ['ipaddress'],
+      sessionLimit: 2000
+    });
+
+    const settings = 'id=abc123&excluded-attributes=ipaddress,first_name,last_name&auto=true&session-byte-limit=2000';
+    assertThat(injectedUrl).isEqualTo('https://api.s10h.io/pixel.js?' + settings);
+    assertThat(windowCalls).isEqualTo([['Switch.applySetupSettings', settings]]);
+    assertApi('gtmOnSuccess').wasCalled();
+- name: Setup hands over manual mode, so a pixel another tag started stops reading forms
+  code: |-
+    runCode({ pixelCode: 'abc123', automaticMode: false, sessionLimit: 4000 });
+
+    assertThat(windowCalls).isEqualTo([['Switch.applySetupSettings', 'id=abc123&auto=false&session-byte-limit=4000']]);
+- name: Setup hands nothing over when pixel.js fails to load
+  code: |-
+    mock('injectScript', (url, onSuccess, onFailure) => { onFailure(); });
+
+    runCode(mockData);
+
+    assertThat(windowCalls.length).isEqualTo(0);
+    assertApi('gtmOnFailure').wasCalled();
+- name: Setup waiting for consent hands its settings over only once consent is granted
+  code: |-
+    adStorageGranted = false;
+    runCode({ pixelCode: 'abc123', automaticMode: true, sessionLimit: 4000, waitForConsent: true });
+    assertThat(windowCalls.length).isEqualTo(0);
+
+    adStorageGranted = true;
+    consentListeners.forEach((entry) => entry[1]());
+
+    assertThat(windowCalls.length).isEqualTo(1);
+    assertThat(windowCalls[0][0]).isEqualTo('Switch.applySetupSettings');
+- name: Stub buffers applySetupSettings like any other queueable method
+  code: |-
+    // Keeps the stub's list in step with QUEUEABLE_METHODS in pixel/src/eventQueue.ts.
+    let installedStub;
+    const pushed = [];
+    mock('setInWindow', (name, value) => { installedStub = value; return true; });
+    mock('createQueue', (name) => function (entry) { if (name === '__sgQueue') pushed.push(entry); });
+
+    runCode(mockData);
+
+    installedStub.applySetupSettings('id=abc123&auto=true');
+
+    assertThat(pushed).isEqualTo([['applySetupSettings', ['id=abc123&auto=true']]]);
 setup: |
   const mockData = {
     pixelCode: 'test-pixel-id',

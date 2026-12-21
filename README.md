@@ -61,10 +61,29 @@ send the same IDs. Use it only on sites that also run the Meta pixel.
   page. Consent granted later on the same page takes effect on the next page load, unless
   **Wait for ad consent before loading** is ticked: then the pixel loads as consent is granted and
   carries the option.
-- **Two Setup tags on one page:** only the first to fire loads the pixel, so its settings win for
-  this option and Advanced Matching alike.
+- **Two Setup tags on one page:** each hands its settings to the pixel (see
+  [When another tag loads the pixel first](#when-another-tag-loads-the-pixel-first)). A setting the
+  later one states replaces the earlier one's, and exclusions from both apply.
 - **Custom Pixel URL:** the pixel.js it serves must be recent enough to know the option; older
   copies ignore it and write nothing.
+
+## When another tag loads the pixel first
+
+Switch Realtime and Secure Session Data load pixel.js themselves when Boost isn't on the page yet,
+with only the pixel ID. GTM loads one pixel.js per pixel on a page, so the Setup tag's own URL, the
+one that carries the client's settings, is then skipped, and an old Custom HTML tag that loads
+pixel.js directly has the same effect. So once pixel.js has loaded, whichever tag loaded it, the
+Setup tag hands its settings over (`Switch.applySetupSettings`):
+
+- A setting the Setup tag states replaces the one the pixel started with: Automatic Mode, Advanced
+  Matching, the session cookie limit and the rest.
+- Exclusions and skipped inputs are added, never removed, so no tag can loosen a client's opt-out.
+- When the Setup tag loaded pixel.js itself, nothing changes.
+
+This needs a pixel.js that knows `applySetupSettings`, which is live before this template version
+is released. Check a client's Pixel settings card in Switch after publishing: each setting should
+show a single current value. Two values for Excluded attributes mean something on the page still
+loads the pixel without the opt-out.
 
 ## Waiting for consent (Setup tags)
 
