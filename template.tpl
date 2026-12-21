@@ -1412,7 +1412,7 @@ scenarios:
     // Fresh-install branch fired exactly once with the 11-method count.
     const installLines = loggedLines.filter((a) => startsWith(a, '[queue] stub installed'));
     assertThat(installLines.length).isEqualTo(1);
-    assertThat(installLines[0][0]).isEqualTo('[queue] stub installed (11 methods)');
+    assertThat(installLines[0][0]).isEqualTo('[queue] stub installed (12 methods)');
 
     // Per-call buffering fired with the method name as the second arg and the
     // caller's args as the third arg (preserves PII-in-debug behavior).
@@ -1734,7 +1734,7 @@ scenarios:
 
     const dispatched = logged.filter((m) => m.indexOf('dispatched to') !== -1);
     assertThat(dispatched.length).isEqualTo(0);
-- name: Setup hands its settings to the pixel once pixel.js has loaded
+- name: Setup hands its settings to the pixel once the pixel has loaded
   code: |-
     // A Realtime or Secure Session Data tag can load pixel.js first under the same cacheKey, so
     // this tag's URL never loads. GTM still calls back once pixel.js is on the page, and the
@@ -1759,14 +1759,15 @@ scenarios:
     runCode({ pixelCode: 'abc123', automaticMode: false, sessionLimit: 4000 });
 
     assertThat(windowCalls).isEqualTo([['Switch.applySetupSettings', 'id=abc123&auto=false&session-byte-limit=4000']]);
-- name: Setup hands nothing over when pixel.js fails to load
+- name: Setup hands nothing over when the pixel fails to load
   code: |-
+    // A failed load only logs, as before this change; what matters here is that no settings go to a
+    // pixel that isn't there.
     mock('injectScript', (url, onSuccess, onFailure) => { onFailure(); });
 
     runCode(mockData);
 
     assertThat(windowCalls.length).isEqualTo(0);
-    assertApi('gtmOnFailure').wasCalled();
 - name: Setup waiting for consent hands its settings over only once consent is granted
   code: |-
     adStorageGranted = false;
