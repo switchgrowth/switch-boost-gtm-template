@@ -17,6 +17,8 @@ documentation: "https://docs.switchgrowth.com/boost"
 versions:
   # Latest version first, other notes are not used and
   # are for reference only.
+  - sha: 4432f4ea7e1405d3720e0aeae55b32be681ba139
+    changeNotes: Hand the Setup tag's settings to the pixel when another tag loaded it first
   - sha: 30f46993c3792ffcb0252fdf17338f59150c518e
     changeNotes: Fix the permissions error on the event ID published by Setup
   - sha: e3155eb4fa46b78ac8e36a6fdc52968a09f34e32

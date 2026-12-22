@@ -57,14 +57,41 @@ pixel then writes Meta's `_fbp` when the Meta pixel hasn't yet, and `_fbc` on ea
 Boost captures carry them from the first event. The Meta pixel adopts the cookies it finds, so both
 send the same IDs. Use it only on sites that also run the Meta pixel.
 
-- **Consent:** the option is added only when `ad_storage` is granted as the tag first fires on the
-  page. Consent granted later on the same page takes effect on the next page load, unless
-  **Wait for ad consent before loading** is ticked: then the pixel loads as consent is granted and
-  carries the option.
-- **Two Setup tags on one page:** only the first to fire loads the pixel, so its settings win for
-  this option and Advanced Matching alike.
+- **Consent:** the option is added only when `ad_storage` is granted as the tag fires, and every fire
+  checks again. When consent is granted later on the page, the pixel writes the IDs the next time the
+  Setup tag fires there, or on the next page if it doesn't fire again. With **Wait for ad consent
+  before loading** ticked, the pixel loads as consent is granted and carries the option.
 - **Custom Pixel URL:** the pixel.js it serves must be recent enough to know the option; older
   copies ignore it and write nothing.
+
+## When another tag loads the pixel first
+
+Switch Realtime and Secure Session Data load pixel.js themselves when Boost isn't on the page yet,
+with only the pixel ID. GTM loads one pixel.js per pixel on a page, so the Setup tag's own URL, the
+one that carries the client's settings, is then skipped, and an old Custom HTML tag that loads
+pixel.js directly has the same effect. So once pixel.js has loaded, whichever tag loaded it, the
+Setup tag hands its settings over (`Switch.applySetupSettings`):
+
+- A setting the Setup tag states replaces the one the pixel started with: Automatic Mode, Advanced
+  Matching, the session cookie limit and the rest.
+- Exclusions and skipped inputs are added, never removed, so no tag can loosen a client's opt-out.
+- When the Setup tag loaded pixel.js itself, nothing changes.
+- With two Setup tags on one page, a setting they both state follows whichever fired last, and
+  exclusions from both apply. Tags that fire once per event keep replacing each other's settings, so
+  give both the same Automatic Mode.
+
+**Fire the Setup tag first.** The hand-off can't undo what the pixel already sent: a Realtime tag that
+fires before the Setup tag loads the pixel itself and sends its event without the client's opt-outs.
+Give the Setup tag the **Initialization - All Pages** trigger and Realtime tags a later one. Realtime
+then queues its event for the pixel the Setup tag loads, which has the client's settings from the
+start. A Setup tag still waiting for consent leaves this gap open.
+
+**Custom Pixel URL:** the pixel.js it serves must be recent enough to know `applySetupSettings`. An
+older copy ignores the hand-off and keeps the settings it started with. The default pixel.js knows it.
+
+Check a client's Pixel settings card in Switch after publishing: each setting should show a single
+current value. Two values for Excluded attributes mean something on the page still loads the pixel
+without the opt-out.
 
 ## Waiting for consent (Setup tags)
 
