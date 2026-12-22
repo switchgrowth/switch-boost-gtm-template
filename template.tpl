@@ -352,14 +352,18 @@ function localFail(script) {
 // whichever tag loaded it, so the settings are handed over here. pixel.js applies them
 // (Switch.applySetupSettings): a setting stated here replaces its current one, and exclusions only
 // add up. When this tag loaded pixel.js itself, the pixel already has them and nothing changes.
-function handSettingsToPixel(script, settings) {
+//
+// It doesn't undo what the pixel sent before this tag fired: a Realtime tag that fires first sends
+// its event on the defaults. Firing this tag first avoids that, since Realtime then queues its event
+// for the pixel this tag loads (see the README).
+function handSettingsToPixel(script, query) {
   log("Loaded:", script);
-  callInWindow('Switch.applySetupSettings', settings);
-  dlog("[settings] handed to the pixel: " + settings);
+  callInWindow('Switch.applySetupSettings', query);
+  dlog("[settings] handed to the pixel: " + query);
 }
 
-// The client's settings as pixel.js reads them from its URL.
-function pixelSettings() {
+// The client's settings as the query string pixel.js reads, from its URL or from the hand-off.
+function pixelQuery() {
   let options = "";
 
   if (excludedIds.length > 0) {
@@ -388,7 +392,9 @@ function pixelSettings() {
   }
 
   // pixel.js writes the cookies without checking consent, so the tag gates the option here.
-  // Only the first Setup fire's URL loads (cacheKey), so consent granted later waits for the next page.
+  // Checked on every Setup fire: when consent is granted later on the page, the next fire hands the
+  // option over and the pixel writes the cookies then. A tag that doesn't fire again waits for the
+  // next page.
   if (generateMetaIds && isConsentGranted('ad_storage')) {
     options += "&generate-meta-ids=true";
   }
@@ -401,16 +407,16 @@ function pixelSettings() {
 
 function embedScripts(onSuccess, onFail) {
   const scriptsToEmbed = [];
-  const settings = pixelSettings();
+  const query = pixelQuery();
 
   const urlForPixel = pixelUrl ? pixelUrl : 'api.s10h.io';
-  scriptsToEmbed.push('https://' + urlForPixel + '/pixel.js?' + settings);
+  scriptsToEmbed.push('https://' + urlForPixel + '/pixel.js?' + query);
   log("Scripts to embed:", scriptsToEmbed);
 
   while(scriptsToEmbed.length) {
     let script = scriptsToEmbed.pop();
     injectScript(script,
-                 function() { handSettingsToPixel(script, settings); },
+                 function() { handSettingsToPixel(script, query); },
                  function() { localFail(script); },
                  cacheKey
                 );
